@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Audify · dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">⊕</span>
+      <span class="brand-name">Audify</span>
+      <span class="brand-sub">local dashboard · port 7171</span>
+      <span class="brand-badge">net2app</span>
+    </div>
+    <nav class="topnav">
+      <a href="/">Dashboard</a>
+      <a href="/docs">API Docs</a>
+      <a href="/api/health">Health</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Activity overview</h1>
+      <p class="hero-sub">
+        {{ summary.grand_total }} normalized activities across
+        {{ platforms|length }} local databases. Data is read-only on this
+        endpoint — import with the CLI tools or the upload form below.
+      </p>
+    </section>
+
+    <section class="cards">
+      {% for p in platforms %}
+        <article class="card {% if not p.initialized %}card-empty{% endif %}">
+          <header class="card-head">
+            <h2>{{ p.label }}</h2>
+            <span class="tag {% if p.initialized %}tag-on{% else %}tag-off{% endif %}">
+              {% if p.initialized %}ready{% else %}not initialized{% endif %}
+            </span>
+          </header>
+          <p class="card-desc">{{ p.description }}</p>
+          <dl class="card-stats">
+            <div>
+              <dt>DB path</dt>
+              <dd class="mono">{{ p.db_path }}</dd>
+            </div>
+            <div>
+              <dt>Size</dt>
+              <dd>{{ p.size_bytes }} bytes</dd>
+            </div>
+            <div>
+              <dt>Summary</dt>
+              <dd><a href="/api/platforms/{{ p.name }}/summary">/api/platforms/{{ p.name }}/summary</a></dd>
+            </div>
+            <div>
+              <dt>Import history</dt>
+              <dd><a href="/api/imports">/api/imports</a></dd>
+            </div>
+          </dl>
+        </article>
+      {% endfor %}
+    </section>
+
+    <section class="grid-2">
+      <article class="panel">
+        <header><h2>Activity totals by type</h2></header>
+        {% if summary.totals_by_type %}
+        <table class="bars">
+          <thead>
+            <tr><th>Type</th><th class="num">Count</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% set grand = summary.grand_total if summary.grand_total > 0 else 1 %}
+            {% for type, count in summary.totals_by_type.items() %}
+              {% set pct = (count * 100) / grand %}
+              <tr>
+                <td class="mono">{{ type }}</td>
+                <td class="num">{{ count }}</td>
+                <td>
+                  <div class="bar">
+                    <span class="bar-fill" style="width: {{ '%.1f' % pct }}%"></span>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+          <p class="empty">No activities have been imported yet. Run
+          <code>python -m web.seed</code> to populate sample data, or use
+          the per-platform CLI commands to import your own archives.</p>
+        {% endif %}
+      </article>
+
+      <article class="panel">
+        <header><h2>Recent activity (latest 25)</h2></header>
+        {% if recent %}
+        <table class="rows">
+          <thead>
+            <tr><th>When</th><th>Platform</th><th>Type</th><th>Title</th></tr>
+          </thead>
+          <tbody>
+            {% for a in recent %}
+              <tr>
+                <td class="mono">{{ a.created_at[:19] if a.created_at else '—' }}</td>
+                <td><span class="badge b-{{ a.source }}">{{ a.source }}</span></td>
+                <td class="mono">{{ a.activity_type }}</td>
+                <td>{{ a.title or '(no title)' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+          <p class="empty">No activities to display yet.</p>
+        {% endif %}
+      </article>
+    </section>
+
+    <section class="panel">
+      <header><h2>Import an archive</h2></header>
+      <p class="hint">
+        Upload a ZIP exported by the platform. The dashboard extracts it
+        into a staging dir and runs that platform's CLI importer
+        (max 200&nbsp;MB per upload). Staged archives are kept at
+        <code class="mono">data/&lt;platform&gt;/uploads/&lt;uuid&gt;/</code>
+        so the same archive can be re-imported without re-uploading.
+      </p>
+      <div class="imports">
+        {% for p in platforms %}
+          <form class="import-form" data-platform="{{ p.name }}">
+            <h3>{{ p.label }}</h3>
+            <p class="muted">cmd: <code>python -m src.main {% if p.name == 'facebook' %}import-export{% else %}import-archive{% endif %}</code></p>
+            <label class="file-row">
+              <input type="file" name="file" accept=".zip,application/zip" required>
+            </label>
+            <button type="submit">Import</button>
+            <pre class="import-result" hidden></pre>
+          </form>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="panel">
+      <header><h2>URL Page & Group Collector</h2></header>
+      <p class="hint">
+        Add LinkedIn pages/groups, Facebook pages/groups, Instagram pages,
+        or Microsoft Teams groups by URL.
+        The collector scrapes all publicly visible posts and saves them to CSV.
+        For restricted content, set <code>LINKEDIN_COOKIE</code>,
+        <code>FACEBOOK_COOKIE</code>, <code>INSTAGRAM_COOKIE</code>, or
+        <code>TEAMS_COOKIE</code> env vars on the server.
+      </p>
+
+      <form class="url-collect-form" id="urlCollectForm">
+        <div class="url-row">
+          <input type="url" name="url" placeholder="https://www.linkedin.com/groups/9234548/ or https://instagram.com/username or https://facebook.com/YourPage" required>
+          <input type="text" name="label" placeholder="Label (optional)">
+          <button type="submit" class="btn-link">+ Add URL</button>
+        </div>
+        <pre class="url-result" id="urlResult" hidden></pre>
+        <div class="bulk-section" style="margin-top:12px; padding:12px; background:var(--panel-2); border:1px dashed var(--border); border-radius:8px;">
+          <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+            <span style="font-weight:600; font-size:13px;">📦 Bulk CSV Import</span>
+            <span style="font-size:11px; color:var(--muted);">(columns: <code>url,label</code> — header row optional)</span>
+            <a href="/api/reports/csv/bulk-urls-template.csv" download class="btn-link" style="font-size:11px; padding:3px 10px; background:var(--panel-2); color:var(--accent); border:1px solid var(--accent); text-decoration:none;">⬇ Download Template</a>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <label class="btn-link" style="cursor:pointer; background:var(--panel); color:var(--text); border:1px solid var(--border); padding:6px 16px; font-size:12px;">
+              📁 Choose CSV File
+              <input type="file" id="bulkCsvInput" accept=".csv" style="display:none;">
+            </label>
+            <span id="bulkCsvName" style="font-size:12px; color:var(--muted);"></span>
+            <button id="bulkAddBtn" class="btn-link" style="display:none; padding:6px 16px; font-size:12px;">
+              🚀 Upload & Collect
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <div style="margin-top: 12px; display: flex; gap: 8px;">
+        <button id="collectAllBtn" class="btn-link" style="background: linear-gradient(90deg, var(--good) 0%, var(--accent) 100%);">
+          🔄 Collect All
+        </button>
+        <button id="refreshTrackedBtn" class="btn-link" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border);">
+          ↻ Refresh
+        </button>
+      </div>
+
+      <details id="cookiesDetails" style="margin-top: 12px;">
+        <summary style="cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600;">🔐 Authentication (cookies & tokens)</summary>
+        <div style="margin-top: 10px; display: grid; gap: 8px; max-width: 560px;">
+          <p class="hint" style="margin:0;">Click a <strong>🔗 Login</strong> link to open that platform in a new tab, sign in, then copy your browser cookies (or access token) and paste them below. Credentials are stored server-side and passed via stdin — never visible in process listings.</p>
+          <div style="padding:8px; background:var(--panel); border:1px solid var(--accent); border-radius:8px; margin-bottom:4px;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-weight:600; font-size:12px;">🔑 Facebook Graph API Token</span>
+              <span style="font-size:10px; color:var(--muted);">(fastest path — queried before cookies)</span>
+              <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; margin-left:auto; white-space:nowrap;" title="Open Facebook Graph API Explorer in a new tab to generate a token">🔗 Get Token →</a>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+              <input id="cookieFacebookToken" type="password" placeholder="EAA..." style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+              <span id="cookieFacebookTokenStatus" style="font-size:11px; width:50px;"></span>
+            </div>
+          </div>
+          <div style="padding:8px; background:var(--panel); border:1px solid var(--accent-2); border-radius:8px; margin-bottom:4px;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-weight:600; font-size:12px;">📸 Instagram Graph API Token</span>
+              <span style="font-size:10px; color:var(--muted);">(same Facebook token; Business/Creator account required)</span>
+              <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; margin-left:auto; white-space:nowrap;" title="Open Facebook Graph API Explorer in a new tab to generate a token">🔗 Get Token →</a>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+              <input id="cookieInstagramToken" type="password" placeholder="EAA... (or leave blank to reuse Facebook token)" style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+              <span id="cookieInstagramTokenStatus" style="font-size:11px; width:50px;"></span>
+            </div>
+          </div>
+          <div style="padding:8px; background:var(--panel); border:1px solid #0077b5; border-radius:8px; margin-bottom:4px;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-weight:600; font-size:12px;">💼 LinkedIn API Token</span>
+              <span style="font-size:10px; color:var(--muted);">(r_organization_social scope required)</span>
+              <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; margin-left:auto; white-space:nowrap;" title="Open LinkedIn Developer Portal in a new tab to create an app and generate a token">🔗 Get Token →</a>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+              <input id="cookieLinkedInToken" type="password" placeholder="AQV..." style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+              <span id="cookieLinkedInTokenStatus" style="font-size:11px; width:50px;"></span>
+            </div>
+          </div>
+          <div style="padding:8px; background:var(--panel); border:1px solid #6264ee; border-radius:8px; margin-bottom:4px;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-weight:600; font-size:12px;">🟣 Teams Graph API Token</span>
+              <span style="font-size:10px; color:var(--muted);">(Microsoft Graph; Group.Read.All scope)</span>
+              <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; margin-left:auto; white-space:nowrap;" title="Open Azure AD App Registrations in a new tab to create an app and generate a token">🔗 Get Token →</a>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+              <input id="cookieTeamsToken" type="password" placeholder="eyJ..." style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+              <span id="cookieTeamsTokenStatus" style="font-size:11px; width:50px;"></span>
+            </div>
+          </div>
+          <p style="font-size:11px; color:var(--muted); margin:6px 0 0 0;">Browser cookies (HTML scraping fallback):</p>
+          <div id="cookieFields">
+            <div style="margin-bottom: 8px;">
+              <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
+                <label style="width: 90px; font-size: 12px; color: var(--muted);">LinkedIn</label>
+                <input id="cookieLinkedIn" type="password" placeholder="li_at=..." style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+                <a href="https://www.linkedin.com/login" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; white-space:nowrap;" title="Open LinkedIn login in a new tab">🔗 Login</a>
+                <span id="cookieLinkedInStatus" style="font-size:11px; width:50px;"></span>
+              </div>
+              <details class="cookie-guide">
+                <summary>📖 How to get cookies</summary>
+                <ol>
+                  <li><a href="https://www.linkedin.com/login" target="_blank" rel="noopener noreferrer">Sign in to LinkedIn</a></li>
+                  <li>Press <kbd>F12</kbd> → <strong>Application</strong> tab</li>
+                  <li>Sidebar: <strong>Cookies</strong> → <code>www.linkedin.com</code></li>
+                  <li>Find <code>li_at</code> → double-click <strong>Value</strong> → copy</li>
+                  <li>Paste as: <code>li_at=<var>your-cookie-value</var></code></li>
+                </ol>
+              </details>
+            </div>
+            <div style="margin-bottom: 8px;">
+              <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
+                <label style="width: 90px; font-size: 12px; color: var(--muted);">Facebook</label>
+                <input id="cookieFacebook" type="password" placeholder="c_user=...; xs=..." style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+                <a href="https://www.facebook.com/login" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; white-space:nowrap;" title="Open Facebook login in a new tab">🔗 Login</a>
+                <span id="cookieFacebookStatus" style="font-size:11px; width:50px;"></span>
+              </div>
+              <details class="cookie-guide">
+                <summary>📖 How to get cookies</summary>
+                <ol>
+                  <li><a href="https://www.facebook.com/login" target="_blank" rel="noopener noreferrer">Sign in to Facebook</a></li>
+                  <li>Press <kbd>F12</kbd> → <strong>Application</strong> tab</li>
+                  <li>Sidebar: <strong>Cookies</strong> → <code>www.facebook.com</code></li>
+                  <li>Find <code>c_user</code> and <code>xs</code> → copy both values</li>
+                  <li>Paste as: <code>c_user=<var>value</var>; xs=<var>value</var></code></li>
+                </ol>
+              </details>
+            </div>
+            <div style="margin-bottom: 8px;">
+              <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
+                <label style="width: 90px; font-size: 12px; color: var(--muted);">Instagram</label>
+                <input id="cookieInstagram" type="password" placeholder="sessionid=..." style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+                <a href="https://www.instagram.com/accounts/login/" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; white-space:nowrap;" title="Open Instagram login in a new tab">🔗 Login</a>
+                <span id="cookieInstagramStatus" style="font-size:11px; width:50px;"></span>
+              </div>
+              <details class="cookie-guide">
+                <summary>📖 How to get cookies</summary>
+                <ol>
+                  <li><a href="https://www.instagram.com/accounts/login/" target="_blank" rel="noopener noreferrer">Sign in to Instagram</a></li>
+                  <li>Press <kbd>F12</kbd> → <strong>Application</strong> tab</li>
+                  <li>Sidebar: <strong>Cookies</strong> → <code>www.instagram.com</code></li>
+                  <li>Find <code>sessionid</code> → double-click <strong>Value</strong> → copy</li>
+                  <li>Paste as: <code>sessionid=<var>your-session-id</var></code></li>
+                </ol>
+              </details>
+            </div>
+            <div style="margin-bottom: 8px;">
+              <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 4px;">
+                <label style="width: 90px; font-size: 12px; color: var(--muted);">Teams</label>
+                <input id="cookieTeams" type="password" placeholder="..." style="flex:1; padding:5px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:12px;">
+                <a href="https://teams.microsoft.com/" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--accent); text-decoration:none; white-space:nowrap;" title="Open Microsoft Teams in a new tab">🔗 Login</a>
+                <span id="cookieTeamsStatus" style="font-size:11px; width:50px;"></span>
+              </div>
+              <details class="cookie-guide">
+                <summary>📖 How to get cookies</summary>
+                <ol>
+                  <li><a href="https://teams.microsoft.com/" target="_blank" rel="noopener noreferrer">Sign in to Microsoft Teams</a></li>
+                  <li>Press <kbd>F12</kbd> → <strong>Application</strong> tab</li>
+                  <li>Sidebar: <strong>Cookies</strong> → <code>teams.microsoft.com</code></li>
+                  <li>Find <code>authtoken</code>, <code>ESTSAUTH</code>, or <code>ESTSAUTHPERSISTENT</code> → copy values</li>
+                  <li>Paste as: <code>authtoken=<var>value</var>; ESTSAUTH=<var>value</var></code> (or whichever cookies are present)</li>
+                </ol>
+              </details>
+            </div>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button id="cookieSaveBtn" class="btn-link" style="background: linear-gradient(90deg, var(--accent) 0%, var(--accent-2) 100%); align-self: flex-start;">💾 Save Cookies</button>
+            <button id="cookieClearBtn" class="btn-link" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border); align-self: flex-start;">🗑 Clear All</button>
+          </div>
+          <pre id="cookieResult" class="url-result" hidden></pre>
+        </div>
+      </details>
+
+      <div id="trackedUrlsTable" style="margin-top: 14px;"></div>
+
+      <div style="margin-top: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <button id="scheduleToggleBtn" class="btn-link" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border);">
+          ⏱ Schedule: Off
+        </button>
+        <span id="scheduleStatus" style="font-size: 12px; color: var(--muted);"></span>
+      </div>
+
+      <div style="margin-top: 12px;">
+        <strong>Collected CSVs:</strong>
+        <span id="csvLinks" style="margin-left: 8px; font-size: 13px;">
+          <a href="/api/collect/csv/collected_posts.csv">All</a> ·
+          <a href="/api/collect/csv/collected_linkedin.csv">LinkedIn</a> ·
+          <a href="/api/collect/csv/collected_facebook.csv">Facebook</a> ·
+          <a href="/api/collect/csv/collected_teams.csv">Teams</a> ·
+          <a href="/api/collect/csv/collected_instagram.csv">Instagram</a> ·
+          <a href="/api/collect/csv/collected_whatsapp.csv">WhatsApp</a> ·
+          <a href="/api/collect/csv/provider_directory.csv">Providers</a>
+        </span>
+        <span style="margin-left: 16px;">
+          <strong>Markdown:</strong>
+          <span id="mdLinks" style="margin-left: 8px; font-size: 13px;">
+            <a href="/api/collect/md/collected_posts.md">All</a> ·
+            <a href="/api/collect/md/collected_linkedin.md">LinkedIn</a> ·
+            <a href="/api/collect/md/collected_facebook.md">Facebook</a> ·
+            <a href="/api/collect/md/collected_teams.md">Teams</a> ·
+            <a href="/api/collect/md/collected_instagram.md">Instagram</a> ·
+            <a href="/api/collect/md/collected_whatsapp.md">WhatsApp</a> ·
+            <a href="/api/collect/md/provider_directory.md">Providers</a>
+          </span>
+          <button id="generateMdBtn" class="btn-link" style="margin-left: 8px; padding: 2px 8px; font-size: 11px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);">↻ Generate</button>
+        </span>
+        <span style="margin-left: 16px;">
+          <strong>PDF:</strong>
+          <span id="pdfLinks" style="margin-left: 8px; font-size: 13px;">
+            <a href="/api/collect/pdf/collected_posts.pdf">All</a> ·
+            <a href="/api/collect/pdf/collected_linkedin.pdf">LinkedIn</a> ·
+            <a href="/api/collect/pdf/collected_facebook.pdf">Facebook</a> ·
+            <a href="/api/collect/pdf/collected_teams.pdf">Teams</a> ·
+            <a href="/api/collect/pdf/collected_instagram.pdf">Instagram</a> ·
+            <a href="/api/collect/pdf/collected_whatsapp.pdf">WhatsApp</a> ·
+            <a href="/api/collect/pdf/provider_directory.pdf">Providers</a>
+          </span>
+          <button id="generatePdfBtn" class="btn-link" style="margin-left: 8px; padding: 2px 8px; font-size: 11px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);">↻ Gen PDF</button>
+        </span>
+        <span style="margin-left: 16px;">
+          <strong>Leads:</strong>
+          <span id="leadsLinks" style="margin-left: 8px; font-size: 13px;">
+            <a href="/api/collect/csv/leads.csv">CSV</a> ·
+            <a href="/api/collect/md/leads.md">Markdown</a>
+          </span>
+          <button id="generateLeadsBtn" class="btn-link" style="margin-left: 8px; padding: 2px 8px; font-size: 11px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);">↻ Generate</button>
+        </span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <header><h2>📞 Voice / SMS Provider Directory</h2></header>
+      <p class="hint">
+        Collect VoIP, SMS, and WhatsApp provider info — company names,
+        rates, Telegram/WhatsApp IDs, emails, and web addresses.
+        Add provider listing URLs or enter data manually.
+      </p>
+
+      <div style="margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
+        <button id="providerCollectBtn" class="btn-link" style="background: linear-gradient(90deg, var(--accent-2) 0%, var(--accent) 100%);">
+          🔄 Collect Providers
+        </button>
+        <button id="providerRefreshBtn" class="btn-link" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border);">
+          ↻ Refresh
+        </button>
+      </div>
+
+      <div id="providerTable" style="margin-top: 12px;">
+        <p class="empty">Loading provider directory…</p>
+      </div>
+
+      <details style="margin-top: 14px;">
+        <summary style="cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600;">+ Add Provider Manually</summary>
+        <div style="margin-top: 10px; display: grid; gap: 8px; max-width: 520px;">
+          <input id="provCompany" type="text" placeholder="Company name *" style="padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+          <div style="display: flex; gap: 8px;">
+            <input id="provType" type="text" placeholder="Type (voip/sms/whatsapp)" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+            <input id="provRate" type="text" placeholder="Rate info" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <input id="provTG" type="text" placeholder="Telegram ID (e.g. @company)" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+            <input id="provWA" type="text" placeholder="WhatsApp ID (e.g. +1234567890)" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <input id="provEmail" type="email" placeholder="Email" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+            <input id="provWeb" type="url" placeholder="Web address" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <input id="provCountry" type="text" placeholder="Country" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+            <input id="provDesc" type="text" placeholder="Description" style="flex:2; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text);">
+          </div>
+          <button id="providerAddManualBtn" class="btn-link" style="background: linear-gradient(90deg, var(--good) 0%, var(--accent) 100%); align-self: flex-start;">
+            + Add Provider
+          </button>
+          <pre id="providerManualResult" class="url-result" hidden></pre>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel">
+      <header><h2>CSV Reports</h2></header>
+      <p class="hint">
+        Download pre-generated CSV exports of all activity data.
+        Generate fresh reports with
+        <code class="mono">python export_csv.py</code>
+        from the repo root.
+      </p>
+      {% if csv_reports %}
+      <table class="rows">
+        <thead>
+          <tr><th>Report</th><th class="num">Size</th><th>Download</th></tr>
+        </thead>
+        <tbody>
+          {% for r in csv_reports %}
+            <tr>
+              <td class="mono">{{ r.filename }}</td>
+              <td class="num">{{ r.size_kb }} KB</td>
+              <td>
+                <a href="/api/reports/csv/{{ r.filename }}"
+                   class="btn-link" download>⬇ Download</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+        <p class="empty">No CSV reports generated yet. Run
+        <code>python export_csv.py</code> from the repo root.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <header><h2>Recent import runs (last 30)</h2></header>
+      {% if imports %}
+      <table class="rows imports-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Platform</th>
+            <th>Status</th>
+            <th>Started</th>
+            <th>Finished</th>
+            <th class="num">Found</th>
+            <th class="num">Imported</th>
+            <th>Path / Error</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in imports %}
+            {% set status_class = 's-' ~ (r.status or 'unknown') %}
+            <tr>
+              <td class="mono">{{ r.id }}</td>
+              <td><span class="badge b-{{ r._platform }}">{{ r._platform_label }}</span></td>
+              <td><span class="status-badge {{ status_class }}">{{ r.status or 'unknown' }}</span></td>
+              <td class="mono">{{ r.started_at[:19] if r.started_at else '—' }}</td>
+              <td class="mono">{{ r.finished_at[:19] if r.finished_at else '—' }}</td>
+              <td class="num">{{ r.items_found if r.items_found is not none else '—' }}</td>
+              <td class="num">{{ r.items_imported if r.items_imported is not none else '—' }}</td>
+              <td class="path-cell">
+                {% if r.error %}
+                  <span class="error-text" title="{{ r.error }}">{{ r.error[:80] }}{% if r.error|length > 80 %}…{% endif %}</span>
+                {% elif r.import_path %}
+                  <span class="mono path-text" title="{{ r.import_path }}">{{ r.import_path.split('/')[-1].split('\\')[-1] }}</span>
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+        <p class="empty">No import runs yet. Upload a ZIP above to create one.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <header><h2>API quick reference</h2></header>
+      <ul class="endpoints">
+        <li><code>GET /api/health</code> — service status</li>
+        <li><code>GET /api/platforms</code> — list platforms and DB status</li>
+        <li><code>GET /api/platforms/{name}/summary</code> — counts for one platform</li>
+        <li><code>POST /api/platforms/{name}/import</code> — upload a ZIP and import it</li>
+        <li><code>GET /api/activities?source=x&type=tweets&limit=50</code> — filtered list</li>
+        <li><code>GET /api/activities/{id}</code> — single activity detail</li>
+        <li><code>GET /api/summary</code> — totals across all platforms</li>
+        <li><code>GET /api/reports/csv</code> — list downloadable CSV reports</li>
+        <li><code>GET /api/reports/csv/{filename}</code> — download a CSV report</li>
+        <li><code>GET /api/imports</code> — recent import runs (last 30)</li>
+        <li><code>POST /api/collect/bulk-add</code> — upload a CSV of URLs (columns: <code>url,label</code>) to bulk-track and optionally collect</li>
+        <li><code>POST /api/collect/paste-file?url_id=N&amp;author=Name</code> — upload a .txt file of posts for a tracked URL</li>
+        <li><code>POST /api/uploads/cleanup?platform=x&amp;older_than_seconds=86400</code> — garbage-collect staging dirs (successful imports auto-prune, so this is mainly for stale or failed runs)</li>
+      </ul>
+      <p class="hint">
+        cURL example — import a platform archive:
+      </p>
+      <pre class="curl-example mono">curl -X POST \
+  -F "file=@./facebook-export.zip" \
+  http://localhost:7171/api/platforms/facebook/import</pre>
+      <p class="hint" style="margin-top: 14px;">
+        cURL example — bulk-add URLs from a CSV file:
+      </p>
+      <pre class="curl-example mono">curl -X POST \
+  -F "file=@./my-pages.csv" \
+  "http://localhost:7171/api/collect/bulk-add?collect=true"</pre>
+      <p class="hint" style="margin-top: 10px;">
+        <a href="/api/reports/csv/bulk-urls-template.csv" download
+           class="btn-link" style="font-size:12px; padding:6px 14px; display:inline-block;">
+          ⬇ Download CSV Template
+        </a>
+        <span style="font-size:12px; color:var(--muted); margin-left:8px;">
+          <code>url,label</code> — ready-to-fill examples for all supported platforms
+        </span>
+      </p>
+      <p class="hint" style="margin-top: 14px;">
+        cURL example — paste a .txt file of posts for a tracked URL:
+      </p>
+      <pre class="curl-example mono">curl -X POST \
+  -F "file=@./posts.txt" \
+  "http://localhost:7171/api/collect/paste-file?url_id=1&author=MyName"</pre>
+    </section>
+  </main>
+
+  <script>
+    // Tiny upload helper. Posts the file as multipart/form-data and shows
+    // the importer's JSON response inline. Reloads the page on success so
+    // the activity counts and recent table update.
+    document.querySelectorAll('.import-form').forEach(function (form) {
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        const platform = form.dataset.platform;
+        const input = form.querySelector('input[type=file]');
+        const button = form.querySelector('button');
+        const result = form.querySelector('.import-result');
+        if (!input.files.length) return;
+        const file = input.files[0];
+        const data = new FormData();
+        data.append('file', file);
+        button.disabled = true;
+        button.textContent = 'Importing…';
+        result.hidden = false;
+        result.textContent = 'Uploading ' + file.name + ' (' + file.size + ' bytes)…';
+        try {
+          const response = await fetch('/api/platforms/' + platform + '/import', {
+            method: 'POST', body: data,
+          });
+          const payload = await response.json().catch(function () { return { detail: response.statusText }; });
+          if (!response.ok) {
+            result.textContent = 'FAILED (' + response.status + ')\n' + JSON.stringify(payload, null, 2);
+          } else {
+            result.textContent = 'OK — reloading in a moment…\n' + JSON.stringify(payload, null, 2);
+            setTimeout(function () { location.reload(); }, 1500);
+          }
+        } catch (err) {
+          result.textContent = 'NETWORK ERROR: ' + err.message;
+        } finally {
+          button.disabled = false;
+          button.textContent = 'Import';
+        }
+      });
+    });
+
+    // ── URL Collector ──────────────────────────────────────────────
+    const urlForm = document.getElementById('urlCollectForm');
+    const urlResult = document.getElementById('urlResult');
+    const trackedDiv = document.getElementById('trackedUrlsTable');
+    const collectAllBtn = document.getElementById('collectAllBtn');
+    const refreshBtn = document.getElementById('refreshTrackedBtn');
+    const csvLinks = document.getElementById('csvLinks');
+
+    async function refreshTracked() {
+      pasteUrlId = null;
+      try {
+        const resp = await fetch('/api/collect/tracked');
+        const data = await resp.json();
+        if (!data.success) { trackedDiv.innerHTML = '<p class="empty">' + data.error + '</p>'; return; }
+        if (!data.tracked.length) { trackedDiv.innerHTML = '<p class="empty">No URLs tracked yet. Add one above.</p>'; return; }
+        let html = '<table class="rows"><thead><tr><th>#</th><th>Platform</th><th>Type</th><th>Status</th><th>Posts</th><th>Label</th><th></th></tr></thead><tbody>';
+        for (const u of data.tracked) {
+          const icon = {completed:'✅',pending:'⏳',failed:'❌',running:'🔄'}[u.status] || '❓';
+          html += '<tr><td class="mono">' + u.id + '</td><td><span class="badge b-' + u.platform + '">' + u.platform + '</span></td><td>' + u.entity_type + '</td><td>' + icon + ' ' + u.status + '</td><td class="num">' + (u.post_count || 0) + '</td><td>' + (u.label || '—') + '</td>';
+          html += '<td><button class="btn-link paste-btn" data-id="' + u.id + '" data-label="' + (u.label || '').replace(/"/g, '&quot;') + '" data-platform="' + u.platform + '">📋 Paste</button></td></tr>';
+        }
+        html += '</tbody></table>';
+        html += '<div id="pasteArea" style="margin-top:12px; display:none;"><textarea id="pasteContent" placeholder="Paste raw page/group content here...&#10;&#10;Posts separated by blank lines. First line of each block becomes the title." rows="10"></textarea><div style="margin-top:6px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;"><span style="font-size:12px; color:var(--muted);">or</span><label class="btn-link" style="cursor:pointer; background:var(--panel-2); color:var(--text); border:1px solid var(--border); padding:4px 10px; font-size:12px;">📁 Upload .txt file<input type="file" id="pasteFileInput" accept=".txt,.text,.csv" style="display:none;"></label><span id="pasteFileName" style="font-size:12px; color:var(--muted);"></span></div><div style="margin-top:8px; display:flex; gap:8px; align-items:center;"><input id="pasteAuthor" type="text" placeholder="Author name (optional)" style="flex:1; padding:6px 8px; background:var(--panel-2); border:1px solid var(--border); border-radius:6px; color:var(--text); font-size:13px;"><button id="pasteSubmitBtn" class="btn-link" style="background:linear-gradient(90deg, var(--accent-2) 0%, var(--accent) 100%);">Save Pasted Posts</button><button id="pasteCancelBtn" class="btn-link" style="background:var(--panel-2); color:var(--text); border:1px solid var(--border);">Cancel</button></div><pre id="pasteResult" class="url-result" hidden></pre></div>';
+        trackedDiv.innerHTML = html;
+        bindPasteButtons();
+      } catch (err) {
+        trackedDiv.innerHTML = '<p class="empty">Failed to load: ' + err.message + '</p>';
+      }
+    }
+
+    let pasteUrlId = null;
+    function bindPasteButtons() {
+      document.querySelectorAll('.paste-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          pasteUrlId = btn.dataset.id;
+          var pasteArea = document.getElementById('pasteArea');
+          var pasteContent = document.getElementById('pasteContent');
+          var pasteResult = document.getElementById('pasteResult');
+          pasteArea.style.display = 'block';
+          pasteContent.value = '';
+          pasteContent.placeholder = 'Paste content from ' + btn.dataset.platform + ' ' + btn.dataset.label + '...\n\nSeparate posts with blank lines. First line = title.';
+          pasteResult.hidden = true;
+          pasteContent.focus();
+        });
+      });
+
+      var submitBtn = document.getElementById('pasteSubmitBtn');
+      var cancelBtn = document.getElementById('pasteCancelBtn');
+      var fileInput = document.getElementById('pasteFileInput');
+      var pasteFileName = document.getElementById('pasteFileName');
+      var pasteContent = document.getElementById('pasteContent');
+
+      // File upload: submit directly via multipart paste-file endpoint
+      fileInput.onchange = async function() {
+        var file = fileInput.files[0];
+        if (!file) return;
+        pasteFileName.textContent = 'Uploading ' + file.name + '...';
+        var formData = new FormData();
+        formData.append('file', file);
+        var author = document.getElementById('pasteAuthor').value.trim() || 'Pasted';
+        try {
+          var resp = await fetch('/api/collect/paste-file?url_id=' + pasteUrlId + '&author=' + encodeURIComponent(author), {
+            method: 'POST', body: formData,
+          });
+          var payload = await resp.json();
+          var pasteResult = document.getElementById('pasteResult');
+          pasteResult.hidden = false;
+          if (payload.success) {
+            pasteResult.textContent = '✅ ' + payload.output + '\nFile: ' + file.name;
+            pasteFileName.textContent = '';
+            fileInput.value = '';
+            document.getElementById('pasteArea').style.display = 'none';
+            refreshTracked();
+          } else {
+            pasteResult.textContent = '❌ ' + (payload.error || 'Upload failed');
+            pasteFileName.textContent = 'Error: ' + file.name;
+          }
+        } catch(err) {
+          pasteFileName.textContent = 'Error: ' + err.message;
+        }
+      };
+
+      submitBtn.onclick = async function() {
+        var content = document.getElementById('pasteContent').value.trim();
+        var author = document.getElementById('pasteAuthor').value.trim() || 'Pasted';
+        var pasteResult = document.getElementById('pasteResult');
+        if (!content || !pasteUrlId) return;
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Saving…';
+        pasteResult.hidden = false;
+        pasteResult.textContent = 'Saving…';
+        try {
+          var resp = await fetch('/api/collect/paste', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({url_id: parseInt(pasteUrlId), content: content, author: author}) });
+          var payload = await resp.json();
+          pasteResult.textContent = payload.output || payload.error || 'Done';
+          if (payload.success) {
+            document.getElementById('pasteContent').value = '';
+            document.getElementById('pasteArea').style.display = 'none';
+            refreshTracked();
+          }
+        } catch(err) {
+          pasteResult.textContent = 'Error: ' + err.message;
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Save Pasted Posts';
+        }
+      };
+      cancelBtn.onclick = function() {
+        document.getElementById('pasteArea').style.display = 'none';
+        document.getElementById('pasteFileName').textContent = '';
+        pasteUrlId = null;
+      };
+    }
+
+    urlForm.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const url = urlForm.querySelector('[name=url]').value.trim();
+      const label = urlForm.querySelector('[name=label]').value.trim();
+      if (!url) return;
+      urlResult.hidden = false;
+      urlResult.textContent = 'Adding…';
+      try {
+        const resp = await fetch('/api/collect/add', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({url,label}) });
+        const payload = await resp.json();
+        urlResult.textContent = payload.output || payload.error || 'Done';
+        if (payload.success) { urlForm.reset(); refreshTracked(); }
+      } catch (err) {
+        urlResult.textContent = 'Error: ' + err.message;
+      }
+    });
+
+    collectAllBtn.addEventListener('click', async function () {
+      collectAllBtn.disabled = true;
+      collectAllBtn.textContent = 'Collecting…';
+      urlResult.hidden = false;
+      urlResult.textContent = 'Running collector…';
+      try {
+        const resp = await fetch('/api/collect/run', { method: 'POST' });
+        const payload = await resp.json();
+        urlResult.textContent = payload.output || payload.error || 'Done';
+        refreshTracked();
+      } catch (err) {
+        urlResult.textContent = 'Error: ' + err.message;
+      } finally {
+        collectAllBtn.disabled = false;
+        collectAllBtn.textContent = '🔄 Collect All';
+      }
+    });
+
+    refreshBtn.addEventListener('click', refreshTracked);
+    refreshTracked();
+
+    // ── Bulk CSV Upload ──────────────────────────────────────────
+    const bulkCsvInput = document.getElementById('bulkCsvInput');
+    const bulkCsvName = document.getElementById('bulkCsvName');
+    const bulkAddBtn = document.getElementById('bulkAddBtn');
+    bulkCsvInput.addEventListener('change', function() {
+      if (bulkCsvInput.files.length) {
+        bulkCsvName.textContent = bulkCsvInput.files[0].name + ' (' + (bulkCsvInput.files[0].size / 1024).toFixed(0) + ' KB)';
+        bulkAddBtn.style.display = 'inline-block';
+      } else {
+        bulkCsvName.textContent = '';
+        bulkAddBtn.style.display = 'none';
+      }
+    });
+    bulkAddBtn.addEventListener('click', async function() {
+      if (!bulkCsvInput.files.length) return;
+      bulkAddBtn.disabled = true;
+      bulkAddBtn.textContent = 'Uploading...';
+      urlResult.hidden = false;
+      urlResult.textContent = 'Uploading CSV and adding URLs...';
+      const formData = new FormData();
+      formData.append('file', bulkCsvInput.files[0]);
+      try {
+        const resp = await fetch('/api/collect/bulk-add', { method: 'POST', body: formData });
+        const payload = await resp.json();
+        urlResult.textContent = payload.output || payload.error || 'Done';
+        if (payload.success) { bulkCsvInput.value = ''; bulkCsvName.textContent = ''; bulkAddBtn.style.display = 'none'; refreshTracked(); }
+      } catch(err) {
+        urlResult.textContent = 'Error: ' + err.message;
+      } finally {
+        bulkAddBtn.disabled = false;
+        bulkAddBtn.textContent = '🚀 Upload & Collect';
+      }
+    });
+
+    // ── Schedule Toggle ───────────────────────────────────────────
+    const schedBtn = document.getElementById('scheduleToggleBtn');
+    const schedStatus = document.getElementById('scheduleStatus');
+
+    async function refreshSchedule() {
+      try {
+        const resp = await fetch('/api/collect/schedule');
+        const data = await resp.json();
+        if (data.enabled) {
+          schedBtn.textContent = '⏱ Schedule: On (' + data.interval_minutes + 'min)';
+          schedBtn.style.background = 'linear-gradient(90deg, var(--good) 0%, var(--accent) 100%)';
+          schedBtn.style.color = '#0a0d18';
+          schedStatus.textContent = data.last_run ? 'Last: ' + data.last_run : '';
+        } else {
+          schedBtn.textContent = '⏱ Schedule: Off';
+          schedBtn.style.background = 'var(--panel-2)';
+          schedBtn.style.color = 'var(--text)';
+          schedStatus.textContent = '';
+        }
+      } catch(e) {}
+    }
+
+    schedBtn.addEventListener('click', async function() {
+      schedBtn.disabled = true;
+      try {
+        const resp = await fetch('/api/collect/schedule');
+        const current = await resp.json();
+        const action = current.enabled ? 'stop' : 'start';
+        const resp2 = await fetch('/api/collect/schedule', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({action: action})
+        });
+        const payload = await resp2.json();
+        urlResult.hidden = false;
+        urlResult.textContent = payload.message || (payload.success ? 'Toggled' : payload.error);
+        refreshSchedule();
+      } catch(e) {
+        urlResult.hidden = false;
+        urlResult.textContent = 'Error: ' + e.message;
+      } finally {
+        schedBtn.disabled = false;
+      }
+    });
+    refreshSchedule();
+
+    // ── Markdown Export ───────────────────────────────────────────
+    const generateMdBtn = document.getElementById('generateMdBtn');
+    generateMdBtn.addEventListener('click', async function() {
+      generateMdBtn.disabled = true;
+      generateMdBtn.textContent = 'Generating...';
+      urlResult.hidden = false;
+      urlResult.textContent = 'Generating Markdown report...';
+      try {
+        const resp = await fetch('/api/collect/export-md', { method: 'POST' });
+        const payload = await resp.json();
+        if (payload.success) {
+          urlResult.textContent = '✅ ' + payload.output;
+          generateMdBtn.textContent = '✅ Generated';
+          setTimeout(function() { generateMdBtn.textContent = '↻ Generate'; }, 2000);
+        } else {
+          urlResult.textContent = '❌ ' + (payload.error || 'Generation failed');
+          generateMdBtn.textContent = '↻ Generate';
+        }
+      } catch(err) {
+        urlResult.textContent = 'Error: ' + err.message;
+        generateMdBtn.textContent = '↻ Generate';
+      } finally {
+        generateMdBtn.disabled = false;
+      }
+    });
+    // ── PDF Export ───────────────────────────────────────────────
+    const generatePdfBtn = document.getElementById('generatePdfBtn');
+    generatePdfBtn.addEventListener('click', async function() {
+      generatePdfBtn.disabled = true;
+      generatePdfBtn.textContent = 'Generating...';
+      urlResult.hidden = false;
+      urlResult.textContent = 'Generating PDF report...';
+      try {
+        const resp = await fetch('/api/collect/export-pdf', { method: 'POST' });
+        const payload = await resp.json();
+        if (payload.success) {
+          urlResult.textContent = '✅ ' + payload.output;
+          generatePdfBtn.textContent = '✅ Generated';
+          setTimeout(function() { generatePdfBtn.textContent = '↻ Gen PDF'; }, 2000);
+        } else {
+          urlResult.textContent = '❌ ' + (payload.error || 'Generation failed');
+          generatePdfBtn.textContent = '↻ Gen PDF';
+        }
+      } catch(err) {
+        urlResult.textContent = 'Error: ' + err.message;
+        generatePdfBtn.textContent = '↻ Gen PDF';
+      } finally {
+        generatePdfBtn.disabled = false;
+      }
+    });
+
+    // ── Leads Export ──────────────────────────────────────────────
+    const generateLeadsBtn = document.getElementById('generateLeadsBtn');
+    generateLeadsBtn.addEventListener('click', async function() {
+      generateLeadsBtn.disabled = true;
+      generateLeadsBtn.textContent = 'Generating...';
+      urlResult.hidden = false;
+      urlResult.textContent = 'Exporting leads...';
+      try {
+        const resp = await fetch('/api/collect/leads?fmt=csv', { method: 'GET' });
+        const payload = await resp.json();
+        if (payload.success) {
+          urlResult.textContent = '✅ ' + payload.output + ' — Refresh to download';
+          generateLeadsBtn.textContent = '✅ Generated';
+          setTimeout(function() { generateLeadsBtn.textContent = '↻ Generate'; }, 2000);
+        } else {
+          urlResult.textContent = '❌ ' + (payload.error || 'Generation failed');
+          generateLeadsBtn.textContent = '↻ Generate';
+        }
+      } catch(err) {
+        urlResult.textContent = 'Error: ' + err.message;
+        generateLeadsBtn.textContent = '↻ Generate';
+      } finally {
+        generateLeadsBtn.disabled = false;
+      }
+    });
+    // ── Provider Directory ───────────────────────────────────────
+    const providerTable = document.getElementById('providerTable');
+    const provCollectBtn = document.getElementById('providerCollectBtn');
+    const provRefreshBtn = document.getElementById('providerRefreshBtn');
+
+    async function refreshProviders() {
+      try {
+        const resp = await fetch('/api/provider/directory');
+        const data = await resp.json();
+        if (!data.count) { providerTable.innerHTML = '<p class="empty">No providers yet. Add some manually or run collection.</p>'; return; }
+        let html = '<table class="rows"><thead><tr><th>#</th><th>Company</th><th>Type</th><th>Rate</th><th>Email</th><th>Telegram</th><th>WhatsApp</th><th>Web</th></tr></thead><tbody>';
+        for (const p of data.providers) {
+          html += '<tr>';
+          html += '<td class="mono">' + p.id + '</td>';
+          html += '<td><strong>' + (p.company_name || '—') + '</strong></td>';
+          html += '<td>' + (p.platform_type || 'voip') + '</td>';
+          html += '<td class="mono">' + (p.rate_info || '—') + '</td>';
+          html += '<td>' + (p.email ? '<a href="mailto:' + p.email + '">' + p.email + '</a>' : '—') + '</td>';
+          html += '<td>' + (p.telegram_id ? '<a href="https://t.me/' + p.telegram_id + '" target="_blank">@' + p.telegram_id + '</a>' : '—') + '</td>';
+          html += '<td>' + (p.whatsapp_id ? '<a href="https://wa.me/' + p.whatsapp_id + '" target="_blank">' + p.whatsapp_id + '</a>' : '—') + '</td>';
+          html += '<td>' + (p.web_address ? '<a href="' + p.web_address + '" target="_blank">' + (p.web_address.length > 30 ? p.web_address.substring(0, 30) + '…' : p.web_address) + '</a>' : '—') + '</td>';
+          html += '</tr>';
+        }
+        html += '</tbody></table>';
+        providerTable.innerHTML = html;
+      } catch(err) {
+        providerTable.innerHTML = '<p class="empty">Failed to load: ' + err.message + '</p>';
+      }
+    }
+
+    provCollectBtn.addEventListener('click', async function() {
+      provCollectBtn.disabled = true;
+      provCollectBtn.textContent = 'Collecting…';
+      const provResultEl = document.getElementById('providerManualResult');
+      try {
+        const resp = await fetch('/api/provider/collect', { method: 'POST' });
+        const data = await resp.json();
+        provResultEl.hidden = false;
+        provResultEl.textContent = data.output || data.error || 'Done';
+        refreshProviders();
+      } catch(err) {
+        provResultEl.hidden = false;
+        provResultEl.textContent = 'Error: ' + err.message;
+      } finally {
+        provCollectBtn.disabled = false;
+        provCollectBtn.textContent = '🔄 Collect Providers';
+      }
+    });
+
+    provRefreshBtn.addEventListener('click', refreshProviders);
+
+    // Manual add
+    document.getElementById('providerAddManualBtn').addEventListener('click', async function() {
+      const company = document.getElementById('provCompany').value.trim();
+      if (!company) return;
+      const entry = {
+        company_name: company,
+        platform_type: document.getElementById('provType').value.trim() || 'voip',
+        rate_info: document.getElementById('provRate').value.trim(),
+        telegram_id: document.getElementById('provTG').value.trim(),
+        whatsapp_id: document.getElementById('provWA').value.trim(),
+        email: document.getElementById('provEmail').value.trim(),
+        web_address: document.getElementById('provWeb').value.trim(),
+        country: document.getElementById('provCountry').value.trim(),
+        description: document.getElementById('provDesc').value.trim(),
+      };
+      const resultEl = document.getElementById('providerManualResult');
+      resultEl.hidden = false;
+      resultEl.textContent = 'Adding…';
+      try {
+        const resp = await fetch('/api/provider/manual', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(entry) });
+        const data = await resp.json();
+        if (data.success) {
+          resultEl.textContent = '✅ Added: ' + company;
+          // Clear form
+          ['provCompany','provType','provRate','provTG','provWA','provEmail','provWeb','provCountry','provDesc'].forEach(function(id) { document.getElementById(id).value = ''; });
+          refreshProviders();
+        } else {
+          resultEl.textContent = '❌ ' + (data.error || 'Failed');
+        }
+      } catch(err) {
+        resultEl.textContent = '❌ Error: ' + err.message;
+      }
+    });
+
+    refreshProviders();
+
+    // ── Cookie Management ──────────────────────────────────────────
+    const cookieFields = {
+      linkedin:  { input: 'cookieLinkedIn',  status: 'cookieLinkedInStatus'  },
+      facebook:  { input: 'cookieFacebook',  status: 'cookieFacebookStatus'  },
+      instagram: { input: 'cookieInstagram', status: 'cookieInstagramStatus' },
+      teams:     { input: 'cookieTeams',     status: 'cookieTeamsStatus'     },
+    };
+
+    const tokenFields = {
+      facebook_token:  { input: 'cookieFacebookToken',  status: 'cookieFacebookTokenStatus'  },
+      instagram_token: { input: 'cookieInstagramToken', status: 'cookieInstagramTokenStatus' },
+      linkedin_token:  { input: 'cookieLinkedInToken',  status: 'cookieLinkedInTokenStatus'  },
+      teams_token:     { input: 'cookieTeamsToken',     status: 'cookieTeamsTokenStatus'     },
+    };
+
+    async function refreshCookieStatus() {
+      try {
+        const resp = await fetch('/api/collect/cookies');
+        const data = await resp.json();
+        if (!data.success || !data.cookies) return;
+        // Cookie status badges
+        for (const [platform, info] of Object.entries(data.cookies)) {
+          const el = cookieFields[platform];
+          if (el) {
+            const statusEl = document.getElementById(el.status);
+            if (statusEl) {
+              if (info.set) { statusEl.textContent = '✅'; statusEl.title = info.source + ' · ' + info.length + ' chars'; }
+              else { statusEl.textContent = '❌'; statusEl.title = 'not set'; }
+            }
+          }
+          const tel = tokenFields[platform];
+          if (tel) {
+            const statusEl = document.getElementById(tel.status);
+            if (statusEl) {
+              if (info.set) { statusEl.textContent = '✅'; statusEl.title = info.source + ' · ' + info.length + ' chars'; }
+              else { statusEl.textContent = '❌'; statusEl.title = 'not set'; }
+            }
+          }
+        }
+      } catch(e) {}
+    }
+
+    document.getElementById('cookieSaveBtn').addEventListener('click', async function() {
+      const body = {};
+      let anySet = false;
+      for (const [platform, el] of Object.entries(cookieFields)) {
+        const val = document.getElementById(el.input).value.trim();
+        if (val) { body[platform] = val; anySet = true; }
+      }
+      for (const [platform, el] of Object.entries(tokenFields)) {
+        const val = document.getElementById(el.input).value.trim();
+        if (val) { body[platform] = val; anySet = true; }
+      }
+      const resultEl = document.getElementById('cookieResult');
+      if (!anySet) { resultEl.hidden = false; resultEl.textContent = '⚠ No values to save.'; return; }
+      const btn = document.getElementById('cookieSaveBtn');
+      btn.disabled = true;
+      btn.textContent = 'Saving…';
+      resultEl.hidden = false;
+      resultEl.textContent = 'Saving…';
+      try {
+        const resp = await fetch('/api/collect/cookies', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+        const data = await resp.json();
+        if (data.success) {
+          resultEl.textContent = '✅ Saved: ' + data.results.filter(r => r.saved).map(r => r.platform).join(', ');
+          for (const [platform] of Object.entries(cookieFields)) { document.getElementById(cookieFields[platform].input).value = ''; }
+          for (const [platform] of Object.entries(tokenFields)) { document.getElementById(tokenFields[platform].input).value = ''; }
+          refreshCookieStatus();
+        } else {
+          resultEl.textContent = '❌ ' + (data.error || 'Save failed');
+        }
+      } catch(err) {
+        resultEl.textContent = '❌ Error: ' + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '💾 Save';
+      }
+    });
+
+    document.getElementById('cookieClearBtn').addEventListener('click', async function() {
+      const resultEl = document.getElementById('cookieResult');
+      const btn = document.getElementById('cookieClearBtn');
+      btn.disabled = true;
+      btn.textContent = 'Clearing…';
+      resultEl.hidden = false;
+      resultEl.textContent = 'Clearing all credentials…';
+      try {
+        const body = { linkedin: '', facebook: '', instagram: '', teams: '', facebook_token: '', instagram_token: '', linkedin_token: '', teams_token: '' };
+        const resp = await fetch('/api/collect/cookies', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+        const data = await resp.json();
+        if (data.success) {
+          resultEl.textContent = '✅ All credentials cleared';
+          for (const [platform] of Object.entries(cookieFields)) { document.getElementById(cookieFields[platform].input).value = ''; }
+          for (const [platform] of Object.entries(tokenFields)) { document.getElementById(tokenFields[platform].input).value = ''; }
+          refreshCookieStatus();
+        } else {
+          resultEl.textContent = '❌ ' + (data.error || 'Clear failed');
+        }
+      } catch(err) {
+        resultEl.textContent = '❌ Error: ' + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🗑 Clear All';
+      }
+    });
+
+    // Refresh cookie status when the details section is expanded
+    document.getElementById('cookiesDetails').addEventListener('toggle', function() {
+      if (this.open) refreshCookieStatus();
+    });
+
+    refreshCookieStatus();
+  </script>
+
+  <footer>
+    <span>net2app · Read-only · local SQLite · strict validation on import</span>
+    <span><a href="/docs">/docs</a></span>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,55 @@
+# CI lint: keeps the dashboard terminology from drifting back to four
+# synonyms in future PRs. The canonical term is "Local UI" (capital L,
+# capital UI). The banned variants -- `local UI` (lowercase) and
+# `Local Dashboard` (Title Case) -- were both present in earlier drafts,
+# and this lint keeps them out of every contributor-facing README going
+# forward.
+#
+# To re-run the same check locally:
+#   grep -nE '\blocal UI\b|\bLocal Dashboard\b' README.md web/README.md web/proxy/README.md
+# An empty result means the docs are clean.
+
+name: docs
+
+on:
+  pull_request:
+    paths:
+      - 'README.md'
+      - 'web/README.md'
+      - 'web/proxy/README.md'
+      - '.github/workflows/docs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'web/README.md'
+      - 'web/proxy/README.md'
+      - '.github/workflows/docs.yml'
+
+jobs:
+  lint-terminology:
+    name: Disallow unapproved "Local UI" variants
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint for banned terms in contributor-facing READMEs
+        run: |
+          set -euo pipefail
+          had_match=0
+          for f in README.md web/README.md web/proxy/README.md; do
+            [ -f "$f" ] || continue
+            matches=$(grep -nE '\blocal UI\b|\bLocal Dashboard\b' "$f" 2>/dev/null || true)
+            [ -z "$matches" ] && continue
+            while IFS= read -r match; do
+              [ -z "$match" ] && continue
+              lineno="${match%%:*}"
+              echo "::error file=${f},line=${lineno}::Documentation uses one of the banned 'local UI' / 'Local Dashboard' variants; replace with canonical 'Local UI'."
+              echo "  match: ${match}"
+            done <<< "$matches"
+            had_match=1
+          done
+          if [ "$had_match" = "1" ]; then
+            exit 1
+          fi
+          echo "OK: no banned variants found across README.md, web/README.md, web/proxy/README.md -- every dashboard reference uses canonical 'Local UI'."

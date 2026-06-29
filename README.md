@@ -1,4 +1,4 @@
-# profile-activity-collector
+# Audify
 
 Local-first social profile activity ingestion and reporting tools for Facebook, X, and LinkedIn.
 
@@ -11,11 +11,14 @@ This repository collects user-owned account export data and permitted official A
 - [Repository Layout](#repository-layout)
 - [Supported Platforms](#supported-platforms)
 - [Setup](#setup)
+- [Quick start (dashboard)](#quick-start-dashboard)
 - [Platform CLI Usage](#platform-cli-usage)
 - [Development](#development)
 - [Testing](#testing)
+- [Contributing](#contributing)
 - [Spec-Driven Workflow](#spec-driven-workflow)
 - [Roadmap And Changelog](#roadmap-and-changelog)
+- [Current Limitations](#current-limitations)
 
 ## What This Project Does
 
@@ -28,6 +31,11 @@ This repository collects user-owned account export data and permitted official A
 - Exports normalized activity to JSON and CSV.
 - Generates Markdown summary reports.
 - Provides fixture-driven tests for representative archive shapes.
+- Scrapes publicly visible posts from Facebook Pages/Groups, Instagram pages,
+  LinkedIn Pages/Profiles/Groups, Microsoft Teams groups, and WhatsApp groups
+  via URL tracking and bulk CSV import (`url_collector.py`).
+
+> **Optional Local UI** in [`web/`](web/), port 7171. Run **`make web`** for one-shot onboarding, or see [Quick start (dashboard)](#quick-start-dashboard) below.
 
 ## What This Project Does Not Do
 
@@ -55,11 +63,12 @@ The root `.gitignore` and platform `.gitignore` files exclude common local data 
 ## Repository Layout
 
 ```text
-profile-activity-collector/
+audify/
   profile_activity_core/          Shared models, database, validation, analytics, reports
   facebook-activity-logger/       Facebook-specific CLI, parsers, importers, tests
   x-activity-logger/              X-specific CLI, parsers, importers, tests
   linkedin-activity-logger/       LinkedIn-specific CLI, parsers, importers, tests
+  web/                            Local UI: FastAPI dashboard on port 7171 (see web/README.md)
   tests/                          Shared core tests
   scripts/run_tests.py            Runs each platform test suite in isolation
   .github/specs/                  Lightweight feature specs for larger changes
@@ -76,6 +85,8 @@ profile-activity-collector/
 | Facebook | JSON-first Download Your Information exports | Meta Graph API, if permitted | `import-export` |
 | X | X account archives, including JS-wrapper archive files | Official X API, if permitted | `import-archive` |
 | LinkedIn | CSV and JSON LinkedIn data archives | LinkedIn API, if permitted | `import-archive` |
+| Local UI | Reads `data/<platform>/activity.db` (no archive import of its own; ingestion is delegated to the per-platform CLIs) | — | `./web/start.sh --background` (binds `http://localhost:7171`) |
+| URL Collector | Scrapes public posts from Facebook, Instagram, LinkedIn, Teams & WhatsApp page/group URLs | — | `python url_collector.py add <url>` or `bulk-add <csv>` |
 
 Each platform has its own README with platform-specific data download and credential notes:
 
@@ -105,6 +116,38 @@ python -m pip install -r requirements.txt
 ```
 
 The root editable install is preferred for development because it includes the shared core package and test runner.
+
+## Quick start (dashboard)
+
+If you want the dashboard as your default onboarding path:
+
+> **TL;DR** — run **`make web`** from the repo root to do all four steps below in one command. The per-step explanations that follow are for when you need them.
+
+1. **Install** — `python3 -m venv .venv && . .venv/bin/activate && python -m pip install -e ".[dev]"`
+   (see [Setup](#setup) for the full rationale).
+2. **Seed** every platform's database so the dashboard has a schema to read.
+
+   **`make seed`** is the one-line wrapper that runs the same loop and reuses the `.venv` from step 1. Or do it by hand:
+   ```bash
+   for p in facebook x linkedin; do
+     (cd ${p}-activity-logger && python -m src.main init-db)
+   done
+   ```
+   *This creates the schema only* — to see actual rows, run one platform's
+   `import-archive` or `import-export` from [Platform CLI Usage](#platform-cli-usage).
+3. **Boot the dashboard**:
+   ```bash
+   ./web/start.sh --background
+   ```
+4. **Open** `http://localhost:7171` in a browser.
+
+   If you get `401`, authentication is enabled — set `DASHBOARD_USERNAME`
+   / `DASHBOARD_PASSWORD` (or `DASHBOARD_TOKEN`) before launching, or see
+   [`web/README.md`](web/README.md) *Auth gating*.
+
+Full route list, all limitations, and the reverse-proxy recipe for
+sharing beyond localhost live in [`web/README.md`](web/README.md) and
+[`web/proxy/README.md`](web/proxy/README.md).
 
 ## Platform CLI Usage
 
@@ -172,6 +215,71 @@ python -m src.main import-api --since 2025-01-01
 ```
 
 Set `LINKEDIN_ACCESS_TOKEN` and `LINKEDIN_PERSON_URN` in `linkedin-activity-logger/.env` before using API import.
+
+### URL Page & Group Collector
+
+The URL collector (`url_collector.py`) tracks pages and groups by URL and scrapes
+publicly visible posts into the local `data/urls.db` SQLite database. It also
+exports collected posts as CSV, Markdown, and PDF reports, and can generate a
+deduplicated leads list with extracted contact info (email, phone, Telegram,
+WhatsApp, website).
+
+**Add a single URL:**
+
+```bash
+python url_collector.py add https://www.linkedin.com/groups/123456/ --label "My Group"
+```
+
+**Bulk-add URLs from a CSV file:**
+
+```bash
+python url_collector.py bulk-add my-pages.csv --collect
+```
+
+The CSV should have `url,label` columns (header row optional). A downloadable
+template is available at `reports/bulk-urls-template.csv`. Example CSV:
+
+```csv
+url,label
+https://www.facebook.com/YourPage,Your Facebook Page
+https://www.instagram.com/your_username/,Your Instagram Profile
+https://www.linkedin.com/company/your-company/,Your LinkedIn Company
+https://www.linkedin.com/groups/123456/,Your LinkedIn Group
+https://www.linkedin.com/in/your-profile-id/,Your LinkedIn Profile
+https://teams.microsoft.com/l/team/19:abc123@thread.tacv2/conversations?groupId=abc123,Your Teams Group
+https://chat.whatsapp.com/AbCdEfGhIjKlMnOp,Your WhatsApp Group
+```
+
+**Collect posts from tracked URLs:**
+
+```bash
+python url_collector.py collect           # pending + failed URLs only
+python url_collector.py collect --all     # all tracked URLs (scheduled)
+python url_collector.py collect 3         # a specific URL by ID
+```
+
+**Export collected data:**
+
+```bash
+python url_collector.py export --format csv           # CSV (default)
+python url_collector.py export --format json          # JSON
+python url_collector.py export --format md            # Markdown
+python url_collector.py export --format pdf           # PDF
+python url_collector.py leads-export --format csv     # Deduplicated leads (authors + contacts)
+python url_collector.py leads-export --format json    # JSON with pagination (total, has_more)
+```
+
+**Available platforms:** Facebook (pages & groups), Instagram (pages), LinkedIn
+(pages, profiles & groups), Microsoft Teams (groups), WhatsApp (groups).
+
+For restricted content, set the relevant auth cookie env var:
+
+```bash
+export LINKEDIN_COOKIE='li_at=...'
+export FACEBOOK_COOKIE='c_user=...; xs=...'
+export INSTAGRAM_COOKIE='sessionid=...'
+export TEAMS_COOKIE='...'
+```
 
 ## Configuration
 
@@ -245,7 +353,7 @@ Project conventions:
 Run shared core tests:
 
 ```bash
-python -m pytest -q
+python3 -m pytest -q
 ```
 
 Run every platform test suite in isolated subprocesses:
@@ -262,6 +370,10 @@ Current fixture coverage includes:
 - X JS-wrapper archive examples and multi-list JSON archive behavior.
 - LinkedIn CSV and JSON archive examples.
 - Raw item dedupe checks for repeated imports.
+
+## Contributing
+
+PR / commit / test conventions, plus per-package reading order, live in [CONTRIBUTING.md](CONTRIBUTING.md). Before sending changes, run `python3 -m pytest -q` from the repo root to confirm a clean test baseline.
 
 ## Spec-Driven Workflow
 

@@ -1,0 +1,31 @@
+# CI: smoke-check the Makefile on every PR and push to main. Fails if any
+# of the documented targets can't be parsed by `make`. The dry-runs are
+# cheap (sub-second) so the job stays in the default CI path on every PR.
+#
+# Catches the most common contributor-blocking regressions:
+#   * Recipe lines that lost their leading TAB -- make errors with
+#     "missing separator" if a recipe line starts with anything else.
+#   * Bad `$$` escaping for Make variables meant for the shell.
+#   * Conditional blocks with unbalanced `if / fi` or `for / done`,
+#     broken `\\` line continuations, or `define` without `endef`.
+#
+# To reproduce locally:
+#   make -n web && make -n web-stop && make -n help
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  make-dry-run:
+    name: Makefile dry-runs parse cleanly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: make -n web && make -n web-stop && make -n help
+        run: |
+          set -euo pipefail
+          make -n web && make -n web-stop && make -n help

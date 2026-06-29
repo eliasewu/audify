@@ -6,9 +6,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
-from profile_activity_core.models import Activity
+from profile_activity_core.models import Activity, normalize_activity_type
 from profile_activity_core.validation import require_valid_activity
 
 
@@ -183,6 +183,49 @@ class Database:
                 """
             ).fetchall()
         return [Activity.from_db_row(dict(row)) for row in rows]
+
+    def iter_activities(
+        self,
+        source: str | None = None,
+        activity_type: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Iterator[Activity]:
+        """Stream activities matching the optional filters, paginated.
+
+        SQL pushes the source/activity_type/limit/offset into a single
+        ``SELECT ... WHERE ... ORDER BY ... LIMIT ... OFFSET ...`` query and the
+        caller pulls rows from the returned generator one at a time, so
+        memory stays O(limit) regardless of how large the table becomes.
+        """
+        if limit < 0:
+            raise ValueError("limit must be non-negative")
+        if offset < 0:
+            raise ValueError("offset must be non-negative")
+
+        conditions: list[str] = []
+        params: list[Any] = []
+        if source:
+            conditions.append("source = ?")
+            params.append(source)
+        if activity_type:
+            conditions.append("activity_type = ?")
+            params.append(normalize_activity_type(activity_type))
+
+        sql = (
+            "SELECT id, source, activity_type, title, body, url, created_at, "
+            "updated_at, actor, target, metadata "
+            "FROM activities"
+        )
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+        sql += " ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?"
+        params.extend([limit, offset])
+
+        with self.connection() as conn:
+            cursor = conn.execute(sql, params)
+            for row in cursor:
+                yield Activity.from_db_row(dict(row))
 
     def get_activity_counts(self) -> dict[str, int]:
         with self.connection() as conn:

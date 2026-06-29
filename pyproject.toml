@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "profile-activity-collector"
+name = "audify"
 version = "0.1.0"
 description = "Local-first social profile activity ingestion and reporting tools."
 requires-python = ">=3.11"
